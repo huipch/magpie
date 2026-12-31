@@ -2,6 +2,7 @@ package agent
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -127,6 +128,51 @@ func TestLibraryFilesAreNoSharedFolder(t *testing.T) {
 		writeAt(t, filepath.Join(home, tc.dir, filepath.FromSlash(tc.app)), "{}")
 		if a := tc.make(home); !a.SharedHere() {
 			t.Errorf("%s: its vendor's app's %s beside them: not SharedHere", tc.id, tc.app)
+		}
+	}
+}
+
+// A synced ~/.pi/agent/settings.json holding only "packages" (written by
+// library.Put on a machine where Pi is not installed) must not make Pi
+// appear in Detected() or report CLIMissing().
+func TestPiPackagesSettingsAloneIsNoAgent(t *testing.T) {
+	was := goneOS
+	t.Cleanup(func() { goneOS = was })
+	hasPi := func() bool {
+		return slices.ContainsFunc(Detected(), func(a *Agent) bool { return a.ID == "pi" })
+	}
+	for _, sys := range []string{"windows", "darwin", "linux"} {
+		goneOS = sys
+		home, _ := cindyDetectHome(t)
+		piDir := filepath.Join(home, ".pi", "agent")
+		writeAt(t, filepath.Join(piDir, "settings.json"), `{"packages":["npm:pi-demo",{"source":"git:github.com/org/repo","skills":[]}]}`)
+		if a := pi(home); a.Detected() || a.CLIMissing() || hasPi() {
+			t.Errorf("%s pi: settings.json with only packages: detected %v, CLI missing %v, in Detected() %v", sys, a.Detected(), a.CLIMissing(), hasPi())
+		}
+		// beside Cindy's instruction file and skills, still not Pi
+		writeAt(t, filepath.Join(piDir, "AGENTS.md"), "Use tabs.\n")
+		writeAt(t, filepath.Join(piDir, "skills", "my-skill", "SKILL.md"), "x")
+		if a := pi(home); a.Detected() || a.CLIMissing() || hasPi() {
+			t.Errorf("%s pi: packages + AGENTS.md + skills: detected %v, CLI missing %v, in Detected() %v", sys, a.Detected(), a.CLIMissing(), hasPi())
+		}
+		// any own Pi setting, empty/unreadable settings.json, or own Pi file detects Pi
+		for name, own := range map[string]map[string]string{
+			"theme key":  {"settings.json": `{"theme":"dark","packages":["npm:pi-demo"]}`},
+			"empty json": {"settings.json": `{}`},
+			"bad json":   {"settings.json": `{"packages":`},
+			"models":     {"models.json": `{}`},
+			"auth":       {"auth.json": `{}`},
+			"sessions":   {"sessions/work/s.jsonl": `{}`},
+		} {
+			home, _ := cindyDetectHome(t)
+			dir := filepath.Join(home, ".pi", "agent")
+			writeAt(t, filepath.Join(dir, "settings.json"), `{"packages":["npm:pi-demo"]}`)
+			for rel, body := range own {
+				writeAt(t, filepath.Join(dir, filepath.FromSlash(rel)), body)
+			}
+			if !pi(home).Detected() || !hasPi() {
+				t.Errorf("%s pi: with %s beside packages: not detected", sys, name)
+			}
 		}
 	}
 }

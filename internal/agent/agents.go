@@ -1864,6 +1864,7 @@ func piIn(at place) *Agent {
 	// Cindy's, while Pi's own run leaves settings.json, auth.json or
 	// sessions beside them (T_t__biu on X, #7872)
 	a.readHere = []string{"AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"}
+	a.syncedKeys = piSyncedKeys
 	return a
 }
 

@@ -41,6 +41,9 @@ var (
 	// ~/.copilot: copilot-instructions.md, mcp-config.json, agents/,
 	// rtk's hooks/
 	copilotSynced = []string{"copilot-instructions.md", "mcp-config.json", "agents/", "hooks/"}
+	// ~/.pi/agent: settings.json's packages (putPiPackages), synced with
+	// the Library even when Pi isn't installed on this computer
+	piSyncedKeys = map[string][]string{"settings.json": {"packages"}}
 )
 
 // syncedOnly reports whether the file at p, in Dir, holds only keys

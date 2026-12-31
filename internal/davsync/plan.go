@@ -336,6 +336,19 @@ func itemsOf(b backup.Bundle, p string) map[string]item {
 				}
 				continue
 			}
+			// Pi's own packages: each by its package identity (piSourceID)
+			if k == "piPackages" {
+				var pp library.PiPackages
+				json.Unmarshal(v, &pp)
+				for _, raw := range pp.Packages {
+					id, name := library.PiPackageID(raw)
+					if id == "" {
+						continue
+					}
+					out["piPackage\x00"+id] = item{Kind: "piPackage", Name: name, Raw: string(raw)}
+				}
+				continue
+			}
 			// the library's own plugins, each by its name: what it is and
 			// where from, its files as one digest, not as their bytes
 			if k == "plugins" {

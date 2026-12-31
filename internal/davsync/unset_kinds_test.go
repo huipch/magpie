@@ -54,6 +54,9 @@ func TestLibraryUnsetCountsEveryField(t *testing.T) {
 		"ClaudePlugins": func(l *library.Bundle) {
 			l.ClaudePlugins = &library.ClaudePlugins{Marketplaces: map[string]json.RawMessage{"m": json.RawMessage(`{}`)}}
 		},
+		"PiPackages": func(l *library.Bundle) {
+			l.PiPackages = &library.PiPackages{Packages: []json.RawMessage{json.RawMessage(`"npm:pi-demo"`)}}
+		},
 		"Plugins": func(l *library.Bundle) { l.Plugins = &[]*library.CarriedPlugin{{Name: "review-kit"}} },
 		"SkillGroups": func(l *library.Bundle) {
 			l.SkillGroups = &[]library.SkillGroup{{Name: "docs", Skills: []string{"pdf"}}}

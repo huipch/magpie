@@ -61,6 +61,12 @@ type Bundle struct {
 	// nothing then. Put only adds, so one computer's never takes away
 	// another's.
 	ClaudePlugins *ClaudePlugins `json:"claudePlugins,omitempty"`
+	// PiPackages are the portable npm and git packages declared in Pi's
+	// settings.json (pi_packages.go). nil when there are none, or
+	// settings.json can't be read, and in a bundle from a magpie before
+	// them: Put adds nothing then. Put only adds, so one computer's never
+	// takes away another's.
+	PiPackages *PiPackages `json:"piPackages,omitempty"`
 	// Plugins are the library's own Claude plugins (plugin.go), each as a
 	// whole: its parts aren't among the skills, servers, hooks and
 	// subagents above, and each computer makes them again from it
@@ -289,6 +295,7 @@ func Collect() (*Bundle, error) {
 	b.SkillGroups = &groups
 	b.Bili = carriedBili()
 	b.ClaudePlugins = carriedClaudePlugins()
+	b.PiPackages = carriedPiPackages()
 	return b, nil
 }
 
@@ -1034,6 +1041,11 @@ func Put(b *Bundle) (*Result, error) {
 				return err
 			}
 		}
+		if b.PiPackages != nil {
+			if err := putPiPackages(b.PiPackages, kept); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err == nil && biliWrote {
@@ -1135,11 +1147,11 @@ func isDir(p string) bool {
 }
 
 // Changed is when the library was last changed: library.json, or a file
-// of its own (links not followed), or billion-context.json or Claude
-// Code's plugin records, which a sync carries with it. A download being
-// probed and an install being put together (.downloads, .installing) are
-// magpie's work, not a change: a probe's download stays a quarter of an
-// hour, and would be walked and taken for one at every check.
+// of its own (links not followed), or billion-context.json, Claude Code's
+// plugin records, or Pi's settings.json, which a sync carries with it. A
+// download being probed and an install being put together (.downloads,
+// .installing) are magpie's work, not a change: a probe's download stays a
+// quarter of an hour, and would be walked and taken for one at every check.
 func Changed() time.Time {
 	var t time.Time
 	if fi, err := os.Stat(path()); err == nil {
@@ -1150,6 +1162,9 @@ func Changed() time.Time {
 	}
 	if c := claudePluginsChanged(); c.After(t) {
 		t = c
+	}
+	if p := piPackagesChanged(); p.After(t) {
+		t = p
 	}
 	filepath.WalkDir(Dir(), func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

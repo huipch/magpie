@@ -1607,6 +1607,30 @@ such plugins carries none and hashes as before (`TestClaudePluginsCollected`,
 `TestClaudePluginsInLibraryPart`). The preview names each marketplace and
 plugin (`TestClaudePluginsInPreview`).
 
+Pi's own user-wide packages (`library.Bundle.PiPackages`,
+[`pi_packages.go`](../../internal/library/pi_packages.go)), declared in
+`settings.json`'s `packages` under `PI_CODING_AGENT_DIR` (else `~/.pi/agent`),
+go in the library part the same way. What goes is each portable, enabled
+`npm:` or git package entry (string or filtered object form, canonicalized
+and ordered by `piSourceID`). Local path packages, loose files in
+`~/.pi/agent/extensions`, disabled packages (all four filter keys empty),
+and git URLs or objects carrying credentials, tokens, or local filesystem
+paths stay on this computer; standard passwordless SSH git sources
+(`ssh://git@…`, `git@host:org/repo`) are carried. On the other computer
+missing entries are appended to `settings.json`'s `packages` so Pi installs
+them at its next start, patching in place (JSONC comments and other keys
+kept) via an atomic write with the replaced file kept in backups. It only
+adds: any entry already present under the same `piSourceID` — enabled,
+disabled, filtered, or pinned to another version — stays as it is, and an
+unreadable or malformed `settings.json` is neither carried as none nor
+written over. `piSyncedKeys` (`settings.json`: `packages`) keeps a synced
+`settings.json` with only `packages` from making Pi appear detected where
+Pi is not installed (`TestPiPackagesSettingsAloneIsNoAgent`). A computer
+with no portable Pi packages carries none and hashes as before
+(`TestPiPackagesCollected`, `TestPiPackagesNoneOrUnknown`,
+`TestPiPackagesPut`, `TestPiPackagesInLibraryPart`). The preview names each
+package (`TestPiPackagesInPreview`).
+
 The Library's own Claude plugins (`library.Bundle.Plugins`,
 [`plugin_carry.go`](../../internal/library/plugin_carry.go), #6685) go in
 the library part as one record each, never as their parts: a plugin from a

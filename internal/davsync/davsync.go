@@ -1562,10 +1562,10 @@ func unset(b backup.Bundle, p string) bool {
 
 // libraryUnset says whether l has nothing the user put in it: no text,
 // server, skill, skill group, subagent, command, rule, hook, environment
-// variable, plugin, Claude plugin or billion-context file, memory left on
-// and no set of instructions but the default one. What is left out holds
-// nothing without those (the servers' icons, which agents the text goes
-// to) or says how the bundle was made (NoAgents, Without).
+// variable, plugin, Claude plugin, Pi package or billion-context file,
+// memory left on and no set of instructions but the default one. What is
+// left out holds nothing without those (the servers' icons, which agents
+// the text goes to) or says how the bundle was made (NoAgents, Without).
 // TestLibraryUnsetCountsEveryField fails on a field of library.Bundle
 // added without being counted here or said to hold nothing of its own.
 func libraryUnset(l *library.Bundle) bool {
@@ -1591,7 +1591,8 @@ func libraryUnset(l *library.Bundle) bool {
 		len(l.MCP) == 0 && len(l.Skills) == 0 && lenOf(l.SkillGroups) == 0 &&
 		lenOf(l.Subagents) == 0 && lenOf(l.Commands) == 0 && lenOf(l.Rules) == 0 && lenOf(l.Hooks) == 0 &&
 		lenOf(l.Env) == 0 && lenOf(l.Plugins) == 0 &&
-		(l.Bili == nil || strings.TrimSpace(*l.Bili) == "") && l.ClaudePlugins == nil
+		(l.Bili == nil || strings.TrimSpace(*l.Bili) == "") && l.ClaudePlugins == nil &&
+		(l.PiPackages == nil || len(l.PiPackages.Packages) == 0)
 }
 
 // lenOf is how many s holds, none when it is nil.
