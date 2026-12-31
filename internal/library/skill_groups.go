@@ -136,10 +136,42 @@ func (l *Library) putSkillGroups(gs []SkillGroup) {
 	l.pruneSkillGroups()
 }
 
+// restoreSkillGroups re-attaches local excluded skills' group memberships
+// after putSkillGroups replaced the synced groups.
+func (l *Library) restoreSkillGroups(extra []SkillGroup) {
+	if len(extra) == 0 {
+		return
+	}
+	in := map[string]bool{}
+	for _, g := range l.SkillGroups {
+		for _, s := range g.Skills {
+			in[s] = true
+		}
+	}
+	for _, eg := range extra {
+		var add []string
+		for _, s := range eg.Skills {
+			if !in[s] && l.skill(s) != nil {
+				in[s] = true
+				add = append(add, s)
+			}
+		}
+		if len(add) == 0 {
+			continue
+		}
+		if g := l.skillGroup(eg.Name); g != nil {
+			g.Skills = append(g.Skills, add...)
+		} else {
+			l.SkillGroups = append(l.SkillGroups, &SkillGroup{Name: eg.Name, Skills: add})
+		}
+	}
+	l.pruneSkillGroups()
+}
+
 // regroupFetched puts gs again once Put's plugins are fetched, for their
 // skills to be in the groups the other computer has them in. Groups are
 // only how the page shows the skills: nothing is written to an agent.
-func regroupFetched(gs []SkillGroup) error {
+func regroupFetched(gs, keep []SkillGroup) error {
 	mu.Lock()
 	defer mu.Unlock()
 	l, err := load()
@@ -147,5 +179,6 @@ func regroupFetched(gs []SkillGroup) error {
 		return err
 	}
 	l.putSkillGroups(gs)
+	l.restoreSkillGroups(keep)
 	return l.save()
 }

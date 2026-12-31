@@ -697,16 +697,31 @@ func filled(m, have map[string]string, secret func(string) bool) map[string]stri
 // replace the ones here too, unless b is from a magpie that didn't carry
 // them.
 func Put(b *Bundle) (*Result, error) {
+	return PutExcept(b, nil)
+}
+
+// PutExcept is Put leaving skills whose names match skillsExcept out of b
+// and keeping any local skills matching skillsExcept (and their group
+// memberships) intact on this computer.
+func PutExcept(b *Bundle, skillsExcept []string) (*Result, error) {
+	except, err := CleanSkillPatterns(skillsExcept)
+	if err != nil {
+		return nil, err
+	}
 	b = b.withSetIDs()
 	if err := b.check(); err != nil {
 		return nil, err
+	}
+	if len(except) > 0 {
+		b = b.ExceptSkills(except)
 	}
 	biliWrote := false
 	var fetch []*CarriedPlugin
 	var gone, fetchS []string
 	var plProblems, skProblems []Problem
+	var localExceptGroups []SkillGroup
 	res, err := change(func(l *Library) error {
-		fetch, gone, fetchS, plProblems, skProblems = nil, nil, nil, nil, nil
+		fetch, gone, fetchS, plProblems, skProblems, localExceptGroups = nil, nil, nil, nil, nil, nil
 		if err := os.MkdirAll(skillsDir(), 0o755); err != nil {
 			return err
 		}
@@ -730,6 +745,26 @@ func Put(b *Bundle) (*Result, error) {
 		// (Leaving, carry_parts.go)
 		if !b.Leaves(PartSkills) {
 			keep, link := map[string]bool{}, map[string]string{}
+			var keptExcept []*Skill
+			if len(except) > 0 {
+				for _, g := range l.SkillGroups {
+					var names []string
+					for _, n := range g.Skills {
+						if MatchesSkillPattern(n, except) {
+							names = append(names, n)
+						}
+					}
+					if len(names) > 0 {
+						localExceptGroups = append(localExceptGroups, SkillGroup{Name: g.Name, Skills: names})
+					}
+				}
+				for _, s := range l.Skills {
+					if MatchesSkillPattern(s.Name, except) {
+						keep[s.Name] = true
+						keptExcept = append(keptExcept, s)
+					}
+				}
+			}
 			// a skill carried as its source (skill_carry.go)
 			bySrc := map[string]*fromSource{}
 			// this computer's own folder for one from another's (skill_os.go)
@@ -861,6 +896,10 @@ func Put(b *Bundle) (*Result, error) {
 				if err := os.Rename(filepath.Join(stage, s.Name), skillDir(s.Name)); err != nil {
 					return err
 				}
+			}
+			if len(keptExcept) > 0 {
+				skills = append(skills, keptExcept...)
+				slices.SortFunc(skills, func(a, b *Skill) int { return strings.Compare(a.Name, b.Name) })
 			}
 			l.Skills = skills
 		}
@@ -1018,9 +1057,10 @@ func Put(b *Bundle) (*Result, error) {
 			fetch, gone, plProblems = l.putPlugins(*b.Plugins, stage)
 		}
 		// after the skills and plugins are in: a group keeps only the
-		// skills there are here
+		// skills there are here; local excluded skills keep their groups
 		if b.SkillGroups != nil {
 			l.putSkillGroups(*b.SkillGroups)
+			l.restoreSkillGroups(localExceptGroups)
 		}
 		if b.Bili != nil {
 			wrote, err := putBili(*b.Bili, kept)
@@ -1050,7 +1090,7 @@ func Put(b *Bundle) (*Result, error) {
 		// a plugin fetched from its source brings its skills only now,
 		// and installing it kept the groups as they were without them
 		if b.SkillGroups != nil && len(fetch) > 0 {
-			if err := regroupFetched(*b.SkillGroups); err != nil {
+			if err := regroupFetched(*b.SkillGroups, localExceptGroups); err != nil {
 				res.Problems = append(res.Problems, Problem{What: "skill groups", Error: err.Error()})
 			}
 		}

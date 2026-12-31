@@ -12,6 +12,7 @@ import (
 
 	"github.com/yetone/magpie/internal/backup"
 	"github.com/yetone/magpie/internal/edit"
+	"github.com/yetone/magpie/internal/library"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
 )
@@ -102,9 +103,13 @@ func Restore(ctx context.Context) ([]string, error) {
 		if err != nil {
 			return err
 		}
+		skillsExcept, err := c.skillsExcept()
+		if err != nil {
+			return err
+		}
 		// an agent's picks kept here are no change, nor are the providers'
-		// settings kept here
-		here := withLib(withSettings(withHere(nil, hereOf(c, local)), c.ProviderSettingsHere), c.libOff())
+		// settings or excluded skills kept here
+		here := withSkillsExcept(withLib(withSettings(withHere(nil, hereOf(c, local)), c.ProviderSettingsHere), c.libOff()), skillsExcept)
 		L, R := hashesOwn(local, here), hashesOwn(remote, here)
 		for _, p := range c.parts() {
 			if L[p] == R[p] || !c.syncs(p) || (p == "library" && remote.Library == nil) || (p == agentFilesPart && remote.AgentFiles == nil) {
@@ -114,7 +119,7 @@ func Restore(ctx context.Context) ([]string, error) {
 		}
 		st := loadState()
 		if st.Key != stateKey(c) {
-			st = state{Key: stateKey(c), Brought: st.Brought, Replaced: st.Replaced, Own: st.Own, Here: st.Here, Settings: st.Settings, LibHere: st.LibHere}
+			st = state{Key: stateKey(c), Brought: st.Brought, Replaced: st.Replaced, Own: st.Own, Here: st.Here, Settings: st.Settings, LibHere: st.LibHere, SkillsExcept: st.SkillsExcept}
 		}
 		if len(brought) > 0 {
 			kept, err := keepHere(c)
@@ -161,8 +166,8 @@ func Restore(ctx context.Context) ([]string, error) {
 		}
 		// as a sync that brought them in leaves it: the next one has
 		// nothing to push back
-		st.Here, st.Settings, st.LibHere = hereOf(c, local), c.ProviderSettingsHere, c.libOff()
-		own := withLib(withSettings(withHere(st.Own, st.Here), st.Settings), st.LibHere)
+		st.Here, st.Settings, st.LibHere, st.SkillsExcept = hereOf(c, local), c.ProviderSettingsHere, c.libOff(), skillsExcept
+		own := withSkillsExcept(withLib(withSettings(withHere(st.Own, st.Here), st.Settings), st.LibHere), st.SkillsExcept)
 		st.Local, st.Remote, st.Sum, st.Server = hashesOwn(local, own), hashesOwn(remote, own), sum(data), ver
 		st.Blind = nil // what is here now is what the server has
 		remember(data)
@@ -218,11 +223,15 @@ func Upload(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		skillsExcept, err := c.skillsExcept()
+		if err != nil {
+			return err
+		}
 		// a part not synced goes as the server last had it, when this
 		// computer read it whole before, else unset: never this computer's,
 		// and never an empty one over what the others have when it can be helped
 		b := c.only(local)
-		if st := loadState(); st.Key == stateKey(c) && len(c.left())+len(c.libOff()) > 0 {
+		if st := loadState(); st.Key == stateKey(c) && len(c.left())+len(c.libOff())+len(skillsExcept) > 0 {
 			if prev, err := backup.Open(cached(st.Sum), c.Passphrase); err == nil {
 				for _, p := range c.left() {
 					take(&b, prev, p)
@@ -230,6 +239,9 @@ func Upload(ctx context.Context) error {
 				// and the library's parts left out, as the server had them
 				for _, p := range c.libOff() {
 					b.Library = b.Library.With(p, prev.Library)
+				}
+				if len(skillsExcept) > 0 && b.Library != nil && !b.Library.Leaves(library.PartSkills) {
+					b.Library = b.Library.WithSkillsOf(prev.Library, skillsExcept)
 				}
 			}
 		}
@@ -247,11 +259,11 @@ func Upload(ctx context.Context) error {
 		}
 		st := loadState()
 		if st.Key != stateKey(c) {
-			st = state{Key: stateKey(c), Brought: st.Brought, Replaced: st.Replaced, Own: st.Own, Here: st.Here, Settings: st.Settings, LibHere: st.LibHere}
+			st = state{Key: stateKey(c), Brought: st.Brought, Replaced: st.Replaced, Own: st.Own, Here: st.Here, Settings: st.Settings, LibHere: st.LibHere, SkillsExcept: st.SkillsExcept}
 		}
 		// as the first sync to an empty server leaves it
-		st.Here, st.Settings, st.LibHere = hereOf(c, local), c.ProviderSettingsHere, c.libOff()
-		own := withLib(withSettings(withHere(st.Own, st.Here), st.Settings), st.LibHere)
+		st.Here, st.Settings, st.LibHere, st.SkillsExcept = hereOf(c, local), c.ProviderSettingsHere, c.libOff(), skillsExcept
+		own := withSkillsExcept(withLib(withSettings(withHere(st.Own, st.Here), st.Settings), st.LibHere), st.SkillsExcept)
 		st.Local, st.Remote, st.Sum, st.Server = hashesOwn(local, own), hashesOwn(b, own), sum(sealed), v
 		st.Blind = nil   // it replaced what wasn't a backup: nothing to merge again
 		st.ended(ctx, d) // and no write of this computer's is under way
@@ -373,6 +385,9 @@ func (c Config) only(b backup.Bundle) backup.Bundle {
 		b.Profiles = nil
 	}
 	b.Library = b.Library.Leaving(c.libOff()...)
+	if pats, err := c.skillsExcept(); err == nil && len(pats) > 0 {
+		b.Library = b.Library.ExceptSkills(pats)
+	}
 	return b
 }
 

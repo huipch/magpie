@@ -843,6 +843,26 @@ and MCP servers name each system's paths. Two parts to it:
     rest of the library is the newer side's as before
     (`TestSyncLeavesMCPOut`, `TestSyncFirstWriterLeftMCPOut`,
     `TestSyncSkillsOffAndBackOn`).
+  - Specific skills left out per device: `Config.SkillsExcept` (skill name
+    globs in `path.Match` syntax; `set skills-except=<pattern,...|none>` on
+    every sync backend in [`webdav_cli.go`](../../internal/cli/webdav_cli.go)),
+    this computer's choice and never in the setup text. Patterns are
+    validated, trimmed, deduplicated and sorted (`library.CleanSkillPatterns`
+    in [`skill_except.go`](../../internal/library/skill_except.go)). The
+    backup wire format is unchanged (still envelope version 1). `withoutOwn`
+    strips matching skills and their `SkillGroups` entries (`ExceptSkills`)
+    before hashing and previewing; `library.PutExcept` keeps matching remote
+    skills off disk and leaves any existing local skills (and their groups)
+    intact, in sync and `Restore` alike; `keepServersOwn` and `Upload`
+    restore the server's matching skills and `SkillGroups` memberships
+    (`WithSkillsOf`) so pushing generic skill edits never deletes excluded
+    skills for other computers. `state.SkillsExcept` tracks the last sync's
+    patterns so adding one writes nothing, and removing or narrowing one
+    joins newly un-excluded skills from both sides (`MergeUnexcludedSkills`,
+    local winning on a shared name) without clobbering local skills
+    (`TestSyncSkillsExcept`, `TestSyncSkillsExceptUnexclude`,
+    `TestSyncSkillsExceptPreviewRestoreAndSetupText`,
+    `TestWebdavCmdSkillsExcept`).
   - Export and Import: an Advanced fold under the ticks (`skills`, `mcp` in
     `/api/backup/{export,import}`); `magpie backup|restore --no-skills
     --no-mcp`. Import leaves this computer's of a part not ticked, from a

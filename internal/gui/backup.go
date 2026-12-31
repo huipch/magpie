@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/yetone/magpie/internal/appdir"
@@ -305,9 +306,17 @@ func backupRoutes(mux *http.ServeMux, w Windows) {
 		var took *provider.SignInsResult
 		switch r.PathValue("action") {
 		case "save": // and sync at once, so a wrong address or password shows now
-			var c davsync.Config
-			if err = json.NewDecoder(r.Body).Decode(&c); err == nil {
-				err = davsync.Configure(c)
+			var body []byte
+			if body, err = io.ReadAll(r.Body); err == nil {
+				var c davsync.Config
+				if err = json.Unmarshal(body, &c); err == nil {
+					if !hasJSONKey(body, "skillsExcept") {
+						if old, ok := davsync.Load(); ok {
+							c.SkillsExcept = old.SkillsExcept
+						}
+					}
+					err = davsync.Configure(c)
+				}
 			}
 			if err != nil { // said in the form, what was typed in it kept
 				fail(rw, err)
@@ -317,14 +326,24 @@ func backupRoutes(mux *http.ServeMux, w Windows) {
 		case "now":
 			err = busy(davsync.SyncNow(ctx))
 		case "preview": // what syncing would do (#6428): the setup saved, or the form's when one is sent
-			var in struct{ Form *davsync.Config }
+			var in struct{ Form json.RawMessage }
 			var p davsync.Plan
 			if err = json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
 				fail(rw, err)
 				return
 			}
-			if in.Form != nil {
-				p, err = davsync.PreviewWith(ctx, *in.Form)
+			if len(in.Form) > 0 && string(in.Form) != "null" {
+				var form davsync.Config
+				if err = json.Unmarshal(in.Form, &form); err != nil {
+					fail(rw, err)
+					return
+				}
+				if !hasJSONKey(in.Form, "skillsExcept") {
+					if old, ok := davsync.Load(); ok {
+						form.SkillsExcept = old.SkillsExcept
+					}
+				}
+				p, err = davsync.PreviewWith(ctx, form)
 			} else {
 				p, err = davsync.Preview(ctx)
 			}
@@ -484,6 +503,21 @@ func backupRoutes(mux *http.ServeMux, w Windows) {
 		}
 		writeJSON(rw, v)
 	})
+}
+
+// hasJSONKey reports whether raw is a JSON object naming key (case-insensitively,
+// matching encoding/json's struct field lookup).
+func hasJSONKey(raw []byte, key string) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	for k := range m {
+		if strings.EqualFold(k, key) {
+			return true
+		}
+	}
+	return false
 }
 
 // autoView is backup.AutoStatus with the folder as the page shows it.

@@ -701,6 +701,10 @@ type Parts struct {
 	// through it answered 401 for the key ending in 521d). Undo and sync
 	// leave it off: there, a key the store lacks was taken away.
 	KeepKeysHere bool
+	// SkillsExcept are skill name glob patterns left out of Library:
+	// matching skills in the bundle are not written, and local skills
+	// matching them stay intact (library.PutExcept).
+	SkillsExcept []string
 }
 
 // All is every part; a backup's plugins are asked for by name (Plugins).
@@ -1017,7 +1021,7 @@ func Restore(b Bundle, parts Parts) (Result, error) {
 			return r, err
 		}
 		lib := b.Library.WithSecrets(have, Secret)
-		res, err := library.Put(lib)
+		res, err := library.PutExcept(lib, parts.SkillsExcept)
 		if err != nil {
 			return r, fmt.Errorf("the library: %w", err)
 		}

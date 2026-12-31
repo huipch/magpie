@@ -142,6 +142,12 @@ type Config struct {
 	// library on Ubuntu and on Windows 11, each keeping its own servers).
 	Skills *bool `json:"skills,omitempty"`
 	MCP    *bool `json:"mcp,omitempty"`
+	// SkillsExcept are skill name glob patterns (path.Match syntax) that
+	// stay on this computer: matching skills here never go up, matching
+	// skills on the server are never written here, local skills matching
+	// them stay intact, and the server's copy of them goes on as it was for
+	// the computers that sync them. Machine-local; never in the setup text.
+	SkillsExcept []string `json:"skillsExcept,omitempty"`
 	// Memory is whether memory goes too (memory.Combine says how two
 	// computers' are merged); nil, as in a setup made before it could,
 	// is yes
@@ -301,6 +307,15 @@ func (c Config) libOff() []string {
 	return backup.LibraryOff(c.Skills, c.MCP)
 }
 
+// skillsExcept is the normalized skill exclusion patterns c keeps on this
+// computer; none when the library or its skills aren't synced.
+func (c Config) skillsExcept() ([]string, error) {
+	if !c.library() || !yes(c.Skills) {
+		return nil, nil
+	}
+	return library.CleanSkillPatterns(c.SkillsExcept)
+}
+
 func (c Config) memoryOn() bool { return c.Memory == nil || *c.Memory }
 
 // yes is a part's choice, nil (a setup from before it could be made) yes.
@@ -414,6 +429,11 @@ type state struct {
 	// (Config.libOff), for the same reason: turning one off is no change
 	// on either side.
 	LibHere []string `json:"libraryHere,omitempty"`
+	// SkillsExcept is the skill exclusion patterns the last sync used
+	// (Config.skillsExcept), for the same reason as LibHere: adding one is
+	// no change on either side, and removing one joins newly un-excluded
+	// skills from both sides.
+	SkillsExcept []string `json:"skillsExcept,omitempty"`
 	// SignIns is the sign-ins (id → hash) the last sync left both on the
 	// server and here: one gone from a side since was removed there. Nil
 	// when not known (never synced with them, or a blind write went
@@ -616,6 +636,11 @@ func Configure(c Config) error {
 		c.User = ""
 		c.Password = strings.TrimSpace(c.Password)
 	}
+	pats, err := library.CleanSkillPatterns(c.SkillsExcept)
+	if err != nil {
+		return err
+	}
+	c.SkillsExcept = pats
 	if err := Check(c); err != nil {
 		return err
 	}
@@ -721,6 +746,9 @@ func Configure(c Config) error {
 // Check is Configure's look at the address (and an S3 endpoint), for a
 // caller to make before asking for the password and passphrase.
 func Check(c Config) error {
+	if _, err := library.CleanSkillPatterns(c.SkillsExcept); err != nil {
+		return err
+	}
 	_, err := newRemote(c)
 	return err
 }
@@ -872,13 +900,14 @@ type View struct {
 	Library       bool     `json:"library"`
 	// Skills and MCP: the library's skills and MCP servers go with it
 	// (Config.Skills, MCP)
-	Skills    bool `json:"skills"`
-	MCP       bool `json:"mcp"`
-	Memory    bool `json:"memory"`
-	Providers bool `json:"providers"`
-	Settings  bool `json:"settings"`
-	Profiles  bool `json:"profiles"`
-	Usage     bool `json:"usage,omitempty"`
+	Skills       bool     `json:"skills"`
+	MCP          bool     `json:"mcp"`
+	SkillsExcept []string `json:"skillsExcept,omitempty"`
+	Memory       bool     `json:"memory"`
+	Providers    bool     `json:"providers"`
+	Settings     bool     `json:"settings"`
+	Profiles     bool     `json:"profiles"`
+	Usage        bool     `json:"usage,omitempty"`
 	// SessionTitles is whether its sessions' titles go with Usage
 	SessionTitles bool `json:"sessionTitles,omitempty"`
 	SignIns       bool `json:"signIns,omitempty"`
@@ -1031,6 +1060,7 @@ func Status() View {
 		}
 	}
 	v.Usage, v.SignIns, v.SignInsExcept, v.ProviderSettingsHere = c.Usage, c.SignIns, c.SignInsExcept, c.ProviderSettingsHere
+	v.SkillsExcept = slices.Clone(c.SkillsExcept)
 	v.AgentFiles, v.Pages, v.SignInsPark = c.AgentFiles, c.Pages, c.SignIns && c.SignInsPark
 	v.SessionTitles = c.sharesTitles()
 	if c.Agents {
@@ -1230,7 +1260,7 @@ func syncRun(ctx context.Context, force bool, expect, take string) (*provider.Si
 	}
 	st := loadState()
 	if st.Key != stateKey(c) { // another folder or passphrase: start afresh
-		st = state{Key: stateKey(c), Brought: st.Brought, Replaced: st.Replaced, Own: st.Own, Follow: st.Follow, Here: st.Here, Settings: st.Settings, LibHere: st.LibHere}
+		st = state{Key: stateKey(c), Brought: st.Brought, Replaced: st.Replaced, Own: st.Own, Follow: st.Follow, Here: st.Here, Settings: st.Settings, LibHere: st.LibHere, SkillsExcept: st.SkillsExcept}
 	}
 	if expect != "" { // what the user saw previewed, or nothing
 		st.justRead = &read{}
@@ -1901,7 +1931,7 @@ func takeAgentFiles(to, from *[]library.AgentFile) *[]library.AgentFile {
 // changed here (library.Put). The parts own keeps here stay as they are.
 func bringLibrary(b backup.Bundle, own map[string]bool) ([]library.Problem, error) {
 	b.Library = b.Library.Leaving(libOf(own)...)
-	r, err := backup.Restore(b, backup.Parts{Library: true})
+	r, err := backup.Restore(b, backup.Parts{Library: true, SkillsExcept: skillsExceptOf(own)})
 	return r.LibraryProblems, err
 }
 
@@ -2031,7 +2061,11 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 	// The providers' settings kept here (Config.ProviderSettingsHere) are
 	// own the same way, as the last sync had them in prev (st.Settings).
 	// So are the library's parts left out here (Config.libOff, st.LibHere).
-	prev := withLib(withSettings(withHere(maps.Clone(st.Own), st.Here), st.Settings), st.LibHere)
+	skillsExcept, err := c.skillsExcept()
+	if err != nil {
+		return err
+	}
+	prev := withSkillsExcept(withLib(withSettings(withHere(maps.Clone(st.Own), st.Here), st.Settings), st.LibHere), st.SkillsExcept)
 	if c.Agents {
 		noticeOwn(st, local.Agents)
 	}
@@ -2043,8 +2077,9 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 	st.Follow = false
 	kept := hereOf(c, local)
 	libOff := c.libOff()
-	moved := !slices.Equal(kept, st.Here) || st.Settings != c.ProviderSettingsHere || !slices.Equal(libOff, st.LibHere)
-	keep, afterW := withLib(withSettings(withHere(own, kept), c.ProviderSettingsHere), libOff), withLib(withSettings(withHere(after, kept), c.ProviderSettingsHere), libOff)
+	moved := !slices.Equal(kept, st.Here) || st.Settings != c.ProviderSettingsHere || !slices.Equal(libOff, st.LibHere) || !slices.Equal(skillsExcept, st.SkillsExcept)
+	keep := withSkillsExcept(withLib(withSettings(withHere(own, kept), c.ProviderSettingsHere), libOff), skillsExcept)
+	afterW := withSkillsExcept(withLib(withSettings(withHere(after, kept), c.ProviderSettingsHere), libOff), skillsExcept)
 	if c.syncs("providers") {
 		// the providers kept here: the server's copies of them go up as
 		// they were, never without them (keepTheirsOfHere)
@@ -2158,7 +2193,7 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 		if err := push(c.only(local), firstOver, "", blind{}); err != nil {
 			return err
 		}
-		st.Own, st.Here, st.Settings, st.LibHere = after, kept, c.ProviderSettingsHere, libOff
+		st.Own, st.Here, st.Settings, st.LibHere, st.SkillsExcept = after, kept, c.ProviderSettingsHere, libOff, skillsExcept
 		st.Proxies = c.syncs("providers")
 		st.Local = hashesOwn(local, afterW)
 		st.SignIns = nil
@@ -2174,7 +2209,7 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 		st.Off = c.left()
 		st.LibraryLeft = nil
 		if c.library() {
-			st.LibraryLeft = leftOut(local.Library)
+			st.LibraryLeft = leftOut(local.Library.Leaving(libOff...).ExceptSkills(skillsExcept))
 		}
 		return nil
 	}
@@ -2395,20 +2430,59 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 	// computer's on a name both have. What comes of it is brought here
 	// and goes up.
 	if back := turnedOn(st.LibHere, libOff); len(back) > 0 && c.syncs("library") && !c.FollowServer && remote.Library != nil {
+		origRemote := remote.Library
 		lib := local.Library
 		if slices.Contains(bringIn, "library") {
-			lib = remote.Library
+			lib = origRemote
 		}
 		for _, part := range back {
-			if j := library.Joined(part, local.Library, remote.Library); j != nil {
+			mine, theirs := local.Library, origRemote
+			if part == library.PartSkills && len(skillsExcept) > 0 {
+				mine, theirs = mine.ExceptSkills(skillsExcept), theirs.ExceptSkills(skillsExcept)
+			}
+			if j := library.Joined(part, mine, theirs); j != nil {
 				lib = lib.Leaving(part).With(part, j)
 				merged.Library = merged.Library.Leaving(part).With(part, j)
+				if part == library.PartSkills && len(skillsExcept) > 0 {
+					merged.Library = merged.Library.WithSkillsOf(origRemote, skillsExcept)
+				}
 			}
 		}
 		if lib != nil {
 			remote.Library = lib
 			if !slices.Contains(bringIn, "library") {
 				bringIn, here = append(bringIn, "library"), append(here, "library")
+			}
+		}
+	}
+	// skills excluded by SkillsExcept at the last sync that are synced
+	// again now join from both sides without clobbering local skills:
+	// remote's come in here, local's go up, local winning on a shared name.
+	if !first && c.syncs("library") && remote.Library != nil && !remote.Library.Leaves(library.PartSkills) &&
+		!slices.Contains(libOff, library.PartSkills) && len(st.SkillsExcept) > 0 && !slices.Equal(st.SkillsExcept, skillsExcept) {
+		if c.FollowServer {
+			if !slices.Contains(bringIn, "library") && hashesOwn(local, afterW)["library"] != Rafter["library"] {
+				bringIn = append(bringIn, "library")
+			}
+		} else {
+			origRemote := remote.Library
+			if merged.Library != nil {
+				merged.Library = library.MergeUnexcludedSkills(merged.Library, local.Library, origRemote, st.SkillsExcept, skillsExcept)
+				if len(skillsExcept) > 0 {
+					merged.Library = merged.Library.WithSkillsOf(origRemote, skillsExcept)
+				}
+			}
+			base := local.Library
+			if base == nil || slices.Contains(bringIn, "library") {
+				base = origRemote
+			}
+			if lib := library.MergeUnexcludedSkills(base, local.Library, origRemote, st.SkillsExcept, skillsExcept); lib != nil {
+				if slices.Contains(bringIn, "library") {
+					remote.Library = lib
+				} else if hashesOwn(backup.Bundle{Library: lib}, afterW)["library"] != hashesOwn(local, afterW)["library"] {
+					remote.Library = lib
+					bringIn = append(bringIn, "library")
+				}
 			}
 		}
 	}
@@ -2488,7 +2562,7 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 			return fmt.Errorf("bringing in the agents: %w", err)
 		}
 	}
-	st.Own, st.Here, st.Settings, st.LibHere, R = after, kept, c.ProviderSettingsHere, libOff, Rafter
+	st.Own, st.Here, st.Settings, st.LibHere, st.SkillsExcept, R = after, kept, c.ProviderSettingsHere, libOff, skillsExcept, Rafter
 	// the plugins the other computers removed, removed here as Settings
 	// removes one; one that can't be (its agent is on magpie) is tried
 	// again at the next sync, and isn't sent up meanwhile
@@ -2519,7 +2593,7 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 	// a part of the library another computer left out of a file that
 	// never had it: this computer's goes up, when it syncs that part
 	if c.syncs("library") && !c.FollowServer {
-		fillLibrary(&merged, local, libOff)
+		fillLibrary(&merged, local, libOff, skillsExcept)
 	}
 	// the sign-ins, when they go: merged one by one, the later renewed of
 	// each account staying, and what came from the server put in here
@@ -2616,7 +2690,7 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 	}
 	st.LibraryLeft = nil
 	if c.library() {
-		st.LibraryLeft = leftOut(local.Library)
+		st.LibraryLeft = leftOut(local.Library.Leaving(libOff...).ExceptSkills(skillsExcept))
 	}
 	if before != "" {
 		st.Applied = &applied{At: time.Now(), Parts: bringIn, File: before, After: now}

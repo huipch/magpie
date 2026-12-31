@@ -60,7 +60,7 @@ func withoutOwn(b backup.Bundle, own map[string]bool) backup.Bundle {
 		}
 		b.Providers = ps
 	}
-	b.Library = b.Library.Leaving(libOf(own)...)
+	b.Library = b.Library.Leaving(libOf(own)...).ExceptSkills(skillsExceptOf(own))
 	if len(own) == 0 || b.Agents == nil {
 		return b
 	}
@@ -158,14 +158,51 @@ func turnedOn(was, off []string) []string {
 	return on
 }
 
+// skillOwn, in an own set, names a skill pattern kept on this computer
+// (Config.SkillsExcept): skillOwn+pattern. Like libOwn, it is made for
+// each sync and never kept in Own; the state keeps the patterns the last
+// sync used (SkillsExcept).
+const skillOwn = "\x00skill:"
+
+// withSkillsExcept is own with the skill patterns kept on this computer.
+func withSkillsExcept(own map[string]bool, patterns []string) map[string]bool {
+	if len(patterns) == 0 {
+		return own
+	}
+	out := maps.Clone(own)
+	if out == nil {
+		out = map[string]bool{}
+	}
+	for _, p := range patterns {
+		out[skillOwn+p] = true
+	}
+	return out
+}
+
+// skillsExceptOf is the skill patterns own keeps here, sorted.
+func skillsExceptOf(own map[string]bool) []string {
+	var out []string
+	for k := range own {
+		if p, ok := strings.CutPrefix(k, skillOwn); ok {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // fillLibrary gives merged's library this computer's of each part it
 // syncs that merged leaves out: a file whose only writers left that part
 // out carries none of it (library.Bundle.Without), and an empty list there
 // would read as every one removed.
-func fillLibrary(merged *backup.Bundle, local backup.Bundle, off []string) {
+func fillLibrary(merged *backup.Bundle, local backup.Bundle, off, skillsExcept []string) {
 	for _, p := range library.Parts {
 		if !slices.Contains(off, p) && merged.Library.Leaves(p) && local.Library != nil {
-			merged.Library = merged.Library.With(p, local.Library)
+			from := local.Library
+			if p == library.PartSkills && len(skillsExcept) > 0 {
+				from = from.ExceptSkills(skillsExcept)
+			}
+			merged.Library = merged.Library.With(p, from)
 		}
 	}
 }
@@ -310,6 +347,9 @@ func keepServersOwn(merged *backup.Bundle, remote backup.Bundle, own map[string]
 			} else {
 				merged.Library = merged.Library.Leaving(part)
 			}
+		}
+		if pats := skillsExceptOf(own); len(pats) > 0 && !merged.Library.Leaves(library.PartSkills) {
+			merged.Library = merged.Library.WithSkillsOf(remote.Library, pats)
 		}
 	}
 	if p != "agents" || len(own) == 0 {
